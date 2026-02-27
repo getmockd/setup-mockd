@@ -1,0 +1,123 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  install-only:
+    name: Install only (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup mockd (install only)
+        uses: ./
+        id: mockd
+
+      - name: Verify installation
+        run: |
+          mockd version
+          echo "Installed version: ${{ steps.mockd.outputs.version }}"
+          test -n "${{ steps.mockd.outputs.version }}"
+
+  install-and-start:
+    name: Install + start (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup mockd (with server)
+        uses: ./
+        id: mockd
+        with:
+          start: true
+
+      - name: Verify server is running
+        run: |
+          curl -sf "${{ steps.mockd.outputs.admin-url }}/health"
+          echo "Server healthy at ${{ steps.mockd.outputs.mockd-url }}"
+
+      - name: Create and test a mock
+        run: |
+          # Create a mock via admin API
+          curl -sf -X POST "${{ steps.mockd.outputs.admin-url }}/mocks" \
+            -H 'Content-Type: application/json' \
+            -d '{"name":"Test","type":"http","http":{"matcher":{"method":"GET","path":"/hello"},"response":{"statusCode":200,"body":"{\"msg\":\"world\"}"}}}'
+
+          # Hit the mock
+          RESPONSE=$(curl -sf "${{ steps.mockd.outputs.mockd-url }}/hello")
+          echo "Response: $RESPONSE"
+          echo "$RESPONSE" | grep -q "world"
+
+  pinned-version:
+    name: Pinned version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup mockd v0.4.4
+        uses: ./
+        id: mockd
+        with:
+          version: '0.4.4'
+
+      - name: Verify version
+        run: |
+          mockd version | grep -q "0.4.4"
+
+  with-config:
+    name: With config file
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create test config
+        run: |
+          cat > /tmp/test-mocks.yaml << 'EOF'
+          mocks:
+            - name: "Health"
+              type: http
+              http:
+                matcher:
+                  method: GET
+                  path: /api/health
+                response:
+                  statusCode: 200
+                  body: '{"status": "ok"}'
+          EOF
+
+      - name: Setup mockd with config
+        uses: ./
+        id: mockd
+        with:
+          start: true
+          config: /tmp/test-mocks.yaml
+
+      - name: Verify config loaded
+        run: |
+          # Wait a moment for config to load
+          sleep 2
+          curl -sf "${{ steps.mockd.outputs.mockd-url }}/api/health" | grep -q "ok"
+
+  cache-test:
+    name: Cache hit test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: First install (cache miss)
+        uses: ./
+        id: first
+
+      - name: Check cache status
+        run: |
+          echo "Cache hit: ${{ steps.first.outputs.cache-hit }}"
+          echo "Version: ${{ steps.first.outputs.version }}"
