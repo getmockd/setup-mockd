@@ -82,6 +82,7 @@ jobs:
       - name: Create test config
         run: |
           cat > /tmp/test-mocks.yaml << 'EOF'
+          version: "1.0"
           mocks:
             - name: "Health"
               type: http
